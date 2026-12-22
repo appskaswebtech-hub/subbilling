@@ -13,10 +13,17 @@
 //
 // The URL is NOT hardcoded — that broke twice, first as a dead `trycloudflare`
 // tunnel and then as a production URL that was stale under `shopify app dev`.
-// It comes from SHOPIFY_APP_URL in the environment at bundle time: the CLI's
-// extension bundler defines every identifier-named env var as `process.env.X`,
-// so esbuild inlines the value. Only vars this file references are emitted, so
-// no other .env secret reaches the bundle.
+// It is inlined by the CLI's extension bundler at bundle time, which defines
+// `process.env.X` for: the active config's dotenv file, any identifier-named
+// shell env var, and APP_URL. Only vars this file references are emitted, so
+// no other secret reaches the bundle.
+//
+//   - `shopify app dev`: APP_URL is the CLI's tunnel URL, so the extension
+//     talks to the local app.
+//   - `shopify app deploy`: APP_URL is not set; SHOPIFY_APP_URL comes from the
+//     dotenv file that matches the config. `shopify.app.toml` reads `.env`, but
+//     `shopify.app.<name>.toml` reads `.env.<name>` (e.g. `.env.smart-subscriptions`),
+//     NOT `.env`.
 //
 // `[app_proxy] url` in shopify.app.toml stays set to the relative path
 // "/apps/subscriptions", which is correct and keeps the proxy route working on
@@ -33,29 +40,38 @@ export const APP_BUILD_ID = "2026-08-07.payment-intent";
 // the same paths work whichever way a request arrives.
 const ROUTE_PREFIX = "/apps/subscriptions";
 
-// Inlined by esbuild at bundle time: `process.env.SHOPIFY_APP_URL` is replaced
-// with the literal string, so no `process` object is referenced at runtime.
+// Inlined by esbuild at bundle time: `process.env.X` is replaced with the
+// literal string, so no `process` object is referenced at runtime.
 //
-// The reference must be the bare member expression — the define is a syntactic
+// Each reference must be the bare member expression — the define is a syntactic
 // substitution, so guarding it with `typeof process !== "undefined"` would leave
 // that check in the output, and `process` does not exist in the extension
-// sandbox, so it would always take the empty branch. The try/catch covers the
-// other case: a bundler that performs no define at all, where the reference
-// throws a ReferenceError instead of being replaced.
-let injectedAppUrl = "";
+// sandbox, so it would always take the empty branch. The try/catch covers a
+// variable that was not defined: its reference is left as-is and throws a
+// ReferenceError. Each variable gets its own try/catch, so an undefined APP_URL
+// (every deploy build) cannot throw away a defined SHOPIFY_APP_URL.
+let devAppUrl = "";
 try {
-  injectedAppUrl = process.env.SHOPIFY_APP_URL || "";
+  devAppUrl = process.env.APP_URL || "";
 } catch {
-  injectedAppUrl = "";
+  devAppUrl = "";
 }
-const APP_URL = String(injectedAppUrl).replace(/\/+$/, "");
+let configuredAppUrl = "";
+try {
+  configuredAppUrl = process.env.SHOPIFY_APP_URL || "";
+} catch {
+  configuredAppUrl = "";
+}
+const APP_URL = String(devAppUrl || configuredAppUrl).replace(/\/+$/, "");
 
 function baseUrl() {
   if (!APP_URL) {
     throw new Error(
       "SHOPIFY_APP_URL was not set when this extension was built, so it does not " +
-      "know where the app backend is. Set it in .env (or pass it inline: " +
-      "`SHOPIFY_APP_URL=https://… shopify app deploy`) and rebuild the extension."
+      "know where the app backend is. The CLI reads it from the dotenv file that " +
+      "matches the app config: `.env.<name>` for shopify.app.<name>.toml (e.g. " +
+      "`.env.smart-subscriptions`), or `.env` for shopify.app.toml. Add " +
+      "SHOPIFY_APP_URL=https://… there and redeploy with that --config."
     );
   }
   return APP_URL;

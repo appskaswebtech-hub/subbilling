@@ -44,3 +44,8 @@ redirect_urls = [
 url = "https://staging-subscription.kaswebtechsolutions.com"
 subpath = "subscriptions"
 prefix = "apps"
+
+[network_access]
+allowed_navigation_hosts = []
+allowed_sources = ["https://staging-subscription.kaswebtechsolutions.com"]
+
